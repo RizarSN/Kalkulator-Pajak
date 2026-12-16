@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0a1812">
+<title>Kalkulator potong pajak vendor</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="claude:search" content="Kalkulator potongan PPh untuk pembayaran vendor di Indonesia. Pilih jenis pembayaran dan isi nilai tagihan, lalu terlihat jenis PPh, persentase, nilai potongan, PPN, dan jumlah ditransfer. Mendukung gross dan gross up.">
+<style>
+/* satu kolom: pilihan, lalu slip pembayaran */
+:root{--bg:#0a1812;--panel:#12271d;--fg:#ecf6f0;--muted:#a3bdaf;--line:#27493a;--accent:#63d29a;--on:#06140d;color-scheme:dark}
+[hidden]{display:none!important}
+body{margin:0;min-height:100vh;box-sizing:border-box;background:var(--bg);color:var(--fg);font:16px/1.45 system-ui,sans-serif;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:20px}
+main{max-width:460px;margin:auto;display:flex;flex-direction:column;gap:14px}
+h1{font-size:1.4rem;margin:0}
+label.f{display:block;font-weight:600;margin-bottom:6px}
+select,input[type=text],textarea{width:100%;box-sizing:border-box;font:inherit;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+button{font:inherit;font-weight:600;padding:12px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--fg);cursor:pointer}
+button[aria-pressed=true],#salin{background:var(--accent);border-color:var(--accent);color:var(--on)}
+.chk{display:flex;gap:10px;align-items:center}
+.chk input{width:20px;height:20px;accent-color:var(--accent)}
+#slip{background:var(--panel);border-top:4px solid var(--accent);border-radius:10px;padding:4px 14px;font-variant-numeric:tabular-nums}
+.r{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px dashed var(--line)}
+.r:last-child{border:0;font-weight:700;font-size:1.15rem}
+.r.pph{font-weight:700;color:var(--accent)}
+p{margin:0;color:var(--muted);font-size:.85rem}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+</style>
+</head>
+<body>
+<main>
+<h1>Kalkulator potong pajak vendor</h1>
+<div><label class="f" for="jenis">Jenis pembayaran</label><select id="jenis"></select></div>
+<div id="wBentuk"><label class="f" for="bentuk">Vendor berbentuk</label><select id="bentuk"><option value="badan">Badan (PT, CV, dll.)</option><option value="op">Orang pribadi</option></select></div>
+<div id="wSert"><label class="f" for="sert">Sertifikat penyedia (SBU atau SKK)</label><select id="sert"></select></div>
+<label class="chk" id="wNpwp"><input type="checkbox" id="tanpa"> Vendor tidak punya NPWP / NIK valid</label>
+<div class="seg"><button type="button" id="gross" aria-pressed="true">Gross</button><button type="button" id="up" aria-pressed="false">Gross up</button></div>
+<div><label class="f" for="nilai" id="lNilai"></label><input type="text" id="nilai" inputmode="numeric" placeholder="0" autocomplete="off"></div>
+<label class="chk" id="wPkp"><input type="checkbox" id="pkp"> Vendor PKP, tambah PPN 11%</label>
+<div id="slip" aria-live="polite"></div>
+<button type="button" id="salin">Salin rincian</button>
+<textarea id="cad" rows="6" readonly hidden></textarea>
+<p id="cat"></p>
+<p>Aturan per Desember 2026. Belum mencakup PPh 15, vendor UMKM tarif final, pegawai, dan vendor luar negeri (PPh 26). Cocokkan dengan tim pajak sebelum bayar.</p>
+</main>
+<script>
+const J=[
+["sewa","Sewa kantor, ruko, atau gudang","PPh 4(2) 10%"],
+["alat","Sewa mobil atau alat","PPh 23 2%"],
+["service","Jasa service atau perawatan","PPh 23 / 21"],
+["angkut","Jasa angkut atau ekspedisi","PPh 23 / 21"],
+["desain","Desain grafis atau kreatif (non-konstruksi)","PPh 23 / 21"],
+["konsul","Konsultan konstruksi: desain bangunan, interior, pengawasan","PPh 4(2) 3,5% / 6%"],
+["laksana","Pelaksanaan konstruksi atau renovasi","PPh 4(2) 1,75% / 2,65% / 4%"],
+["integrasi","Konstruksi terintegrasi (desain dan bangun)","PPh 4(2) 2,65% / 4%"],
+["lomba","Hadiah lomba atau penghargaan","PPh 23 15% / PPh 21"],
+["undian","Hadiah undian","PPh 4(2) 25%"]];
+const S={konsul:[[3.5,"Bersertifikat"],[6,"Tidak bersertifikat"]],
+laksana:[[1.75,"SBU kecil atau SKK perseorangan"],[2.65,"SBU menengah, besar, atau spesialis"],[4,"Tidak bersertifikat"]],
+integrasi:[[2.65,"Bersertifikat"],[4,"Tidak bersertifikat"]]};
+const NOTE={sewa:"Bruto termasuk service charge dan biaya perawatan terkait sewa.",
+alat:"PPh 23 berlaku untuk vendor badan maupun orang pribadi.",
+service:"Jika invoice memisahkan sparepart atau material dengan bukti, bruto cukup nilai jasanya. Service bangunan oleh penyedia jasa konstruksi masuk kategori konstruksi.",
+angkut:"Charter atau pengangkutan yang masuk PPh 15 tidak dihitung di sini. PPN jasa pengurusan transportasi (freight forwarding) bisa 1,1%, cek faktur pajaknya.",
+desain:"Untuk orang pribadi, PPh 21 dihitung per pembayaran dari 50% bruto dengan tarif progresif.",
+konsul:"Cek masa berlaku sertifikat saat pembayaran. Dokumen lama seperti SIUJK tidak sama dengan SBU atau SKK.",
+lomba:"Untuk orang pribadi bukan pegawai, PPh 21 memakai tarif progresif dari seluruh nilai hadiah.",
+undian:"Bersifat final, sama untuk semua penerima."};
+NOTE.laksana=NOTE.integrasi=NOTE.konsul;
+const $=id=>document.getElementById(id);
+const rp=n=>"Rp "+Math.round(n).toLocaleString("id-ID");
+const pct=n=>(Math.round(n*100)/100).toLocaleString("id-ID")+"%";
+let up=false,teks="";
+J.forEach(([v,n,t])=>$("jenis").add(new Option(n+" ("+t+")",v)));
+function progresif(k){let t=0,a=0;for(const[b,r]of[[60e6,.05],[250e6,.15],[500e6,.25],[5e9,.30],[Infinity,.35]]){if(k>a)t+=(Math.min(k,b)-a)*r;a=b}return t}
+function aturan(j,op,tanpa){
+ if(j==="sewa")return["PPh 4(2)",g=>g*.10,10];
+ if(j==="undian")return["PPh 4(2)",g=>g*.25,25];
+ if(S[j]){const r=+$("sert").value;return["PPh 4(2)",g=>g*r/100,r]}
+ if(op&&j!=="alat"){const dpp=j==="lomba"?1:.5,x=tanpa?1.2:1;return["PPh 21",g=>progresif(g*dpp)*x,5*dpp*x]}
+ const r=(j==="lomba"?15:2)*(tanpa?2:1);return["PPh 23",g=>g*r/100,r];
+}
+function hitung(){
+ const j=$("jenis").value,final=j==="sewa"||j==="undian"||!!S[j];
+ $("wBentuk").hidden=final||j==="alat";
+ $("wNpwp").hidden=final;
+ $("wSert").hidden=!S[j];
+ const hadiah=j==="lomba"||j==="undian";$("wPkp").hidden=hadiah;
+ const op=!$("wBentuk").hidden&&$("bentuk").value==="op";
+ const [nama,f,dasar]=aturan(j,op,!final&&$("tanpa").checked);
+ $("lNilai").textContent=up?"Nilai yang diterima vendor, sebelum PPN (Rp)":"Nilai bruto, sebelum PPN (Rp)";
+ const v=+$("nilai").value.replace(/\D/g,"");
+ let g=v;
+ if(up&&v){let lo=v,hi=v*3;for(let i=0;i<100;i++){const m=(lo+hi)/2;m-f(m)<v?lo=m:hi=m}g=Math.floor(hi+1e-4)}
+ const pph=Math.floor(f(g)+1e-6),ppn=!hadiah&&$("pkp").checked?Math.round(g*.11):0;
+ const label=nama+" "+pct(g&&nama==="PPh 21"?f(g)/g*100:dasar);
+ const rows=[[up?"Bruto setelah gross up":"Bruto (nilai di invoice)",rp(g)]];
+ if(ppn)rows.push(["PPN 11%",rp(ppn)]);
+ rows.push([label,(pph?"- ":"")+rp(pph),"pph"],["Ditransfer",rp(g-pph+ppn)]);
+ $("slip").innerHTML=rows.map(([a,b,c])=>`<div class="r ${c||""}"><span>${a}</span><span>${b}</span></div>`).join("");
+ $("cat").textContent=NOTE[j];
+ teks=$("jenis").selectedOptions[0].text.replace(/ \(PPh[^)]*(\)[^)]*)?\)$/,"")+"\n"+rows.map(r=>r[0]+": "+r[1]).join("\n");
+ $("cad").hidden=true;$("salin").textContent="Salin rincian";
+}
+function sert(){const s=S[$("jenis").value];if(s)$("sert").replaceChildren(...s.map(([r,n])=>new Option(n+" ("+pct(r)+")",r)))}
+$("jenis").onchange=()=>{sert();hitung()};
+["bentuk","sert","tanpa","pkp"].forEach(i=>$(i).onchange=hitung);
+$("nilai").oninput=e=>{const d=e.target.value.replace(/\D/g,"").slice(0,13);e.target.value=d?(+d).toLocaleString("id-ID"):"";hitung()};
+[["gross",false],["up",true]].forEach(([i,m])=>$(i).onclick=()=>{up=m;$("gross").setAttribute("aria-pressed",!m);$("up").setAttribute("aria-pressed",m);hitung()});
+$("salin").onclick=()=>{const gagal=()=>{const c=$("cad");c.hidden=false;c.value=teks;c.select();$("salin").textContent="Salin teks di bawah"};
+ try{navigator.clipboard.writeText(teks).then(()=>$("salin").textContent="Tersalin",gagal)}catch(e){gagal()}};
+sert();hitung();
+</script>
+</body>
+</html>
